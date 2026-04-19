@@ -72,41 +72,41 @@ describe('credential-proxy', () => {
 
   async function startProxy(env: Record<string, string>): Promise<number> {
     Object.assign(mockEnv, env, {
-      ANTHROPIC_BASE_URL: `http://127.0.0.1:${upstreamPort}`,
+      OLLAMA_BASE_URL: `http://127.0.0.1:${upstreamPort}`,
     });
     proxyServer = await startCredentialProxy(0);
     return (proxyServer.address() as AddressInfo).port;
   }
 
-  it('API-key mode injects x-api-key and strips placeholder', async () => {
-    proxyPort = await startProxy({ ANTHROPIC_API_KEY: 'sk-ant-real-key' });
+  it('API-key mode injects Authorization Bearer token', async () => {
+    proxyPort = await startProxy({ OLLAMA_API_KEY: 'ollama-real-key' });
 
     await makeRequest(
       proxyPort,
       {
         method: 'POST',
-        path: '/v1/messages',
+        path: '/v1/chat/completions',
         headers: {
           'content-type': 'application/json',
-          'x-api-key': 'placeholder',
+          'authorization': 'Bearer placeholder',
         },
       },
       '{}',
     );
 
-    expect(lastUpstreamHeaders['x-api-key']).toBe('sk-ant-real-key');
+    expect(lastUpstreamHeaders['authorization']).toBe('Bearer ollama-real-key');
   });
 
-  it('OAuth mode replaces Authorization when container sends one', async () => {
+  it('injects Authorization Bearer token on every request', async () => {
     proxyPort = await startProxy({
-      CLAUDE_CODE_OAUTH_TOKEN: 'real-oauth-token',
+      OLLAMA_API_KEY: 'ollama-real-key',
     });
 
     await makeRequest(
       proxyPort,
       {
         method: 'POST',
-        path: '/api/oauth/claude_cli/create_api_key',
+        path: '/v1/chat/completions',
         headers: {
           'content-type': 'application/json',
           authorization: 'Bearer placeholder',
@@ -116,41 +116,18 @@ describe('credential-proxy', () => {
     );
 
     expect(lastUpstreamHeaders['authorization']).toBe(
-      'Bearer real-oauth-token',
+      'Bearer ollama-real-key',
     );
-  });
-
-  it('OAuth mode does not inject Authorization when container omits it', async () => {
-    proxyPort = await startProxy({
-      CLAUDE_CODE_OAUTH_TOKEN: 'real-oauth-token',
-    });
-
-    // Post-exchange: container uses x-api-key only, no Authorization header
-    await makeRequest(
-      proxyPort,
-      {
-        method: 'POST',
-        path: '/v1/messages',
-        headers: {
-          'content-type': 'application/json',
-          'x-api-key': 'temp-key-from-exchange',
-        },
-      },
-      '{}',
-    );
-
-    expect(lastUpstreamHeaders['x-api-key']).toBe('temp-key-from-exchange');
-    expect(lastUpstreamHeaders['authorization']).toBeUndefined();
   });
 
   it('strips hop-by-hop headers', async () => {
-    proxyPort = await startProxy({ ANTHROPIC_API_KEY: 'sk-ant-real-key' });
+    proxyPort = await startProxy({ OLLAMA_API_KEY: 'ollama-real-key' });
 
     await makeRequest(
       proxyPort,
       {
         method: 'POST',
-        path: '/v1/messages',
+        path: '/v1/chat/completions',
         headers: {
           'content-type': 'application/json',
           connection: 'keep-alive',
@@ -170,8 +147,8 @@ describe('credential-proxy', () => {
 
   it('returns 502 when upstream is unreachable', async () => {
     Object.assign(mockEnv, {
-      ANTHROPIC_API_KEY: 'sk-ant-real-key',
-      ANTHROPIC_BASE_URL: 'http://127.0.0.1:59999',
+      OLLAMA_API_KEY: 'ollama-real-key',
+      OLLAMA_BASE_URL: 'http://127.0.0.1:59999',
     });
     proxyServer = await startCredentialProxy(0);
     proxyPort = (proxyServer.address() as AddressInfo).port;
@@ -180,7 +157,7 @@ describe('credential-proxy', () => {
       proxyPort,
       {
         method: 'POST',
-        path: '/v1/messages',
+        path: '/v1/chat/completions',
         headers: { 'content-type': 'application/json' },
       },
       '{}',

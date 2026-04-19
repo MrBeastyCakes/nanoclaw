@@ -7,6 +7,10 @@
 
 // slack
 
+// local (Flutter WebSocket on port 3002)
+import './local.js';
+
 // telegram
+import './telegram.js';
 
 // whatsapp

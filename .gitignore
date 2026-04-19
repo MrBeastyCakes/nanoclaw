@@ -25,8 +25,19 @@ groups/global/*
 # Temp files
 .tmp-*
 
+# App (Flutter/Dart)
+app/build/
+app/.dart_tool/
+app/.flutter-plugins
+app/.flutter-plugins-dependencies
+app/*.iml
+app/.pub-cache/
+app/.pub/
+app/coverage/
+
 # OS
 .DS_Store
+Thumbs.db
 
 # IDE
 .idea/
@@ -34,5 +45,9 @@ groups/global/*
 
 # Skills system (local per-installation state)
 .nanoclaw/
+
+# Tool state (not project artifacts)
+.claude/worktrees/
+.omc/
 
 agents-sdk-docs
