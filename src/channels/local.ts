@@ -5,6 +5,7 @@ import { randomUUID } from 'crypto';
 import { WebSocketServer, WebSocket } from 'ws';
 
 import { getRegisteredGroup, setRegisteredGroup } from '../db.js';
+import { bus, type SpecialistEvent } from '../events.js';
 import { resolveGroupFolderPath } from '../group-folder.js';
 import { logger } from '../logger.js';
 import type { Channel } from '../types.js';
@@ -21,6 +22,13 @@ export class LocalChannel implements Channel {
   private wss: WebSocketServer | null = null;
   private clients = new Map<string, ConnectedClient>();
   private opts: ChannelOpts;
+
+  private onSpecialistStart = (ev: SpecialistEvent) => {
+    this.broadcast({ type: 'specialist_start', model: ev.model });
+  };
+  private onSpecialistDone = (ev: SpecialistEvent) => {
+    this.broadcast({ type: 'specialist_done', model: ev.model });
+  };
 
   constructor(opts: ChannelOpts) {
     this.opts = opts;
@@ -149,6 +157,9 @@ export class LocalChannel implements Channel {
       });
     });
 
+    bus.on('specialist_start', this.onSpecialistStart);
+    bus.on('specialist_done', this.onSpecialistDone);
+
     return new Promise<void>((resolve, reject) => {
       this.wss!.on('listening', () => {
         logger.info('Local WebSocket server listening on port 3002');
@@ -183,7 +194,18 @@ export class LocalChannel implements Channel {
     return jid.startsWith('local:');
   }
 
+  private broadcast(payload: unknown): void {
+    const data = JSON.stringify(payload);
+    for (const client of this.clients.values()) {
+      if (client.ws.readyState === WebSocket.OPEN) {
+        client.ws.send(data);
+      }
+    }
+  }
+
   async disconnect(): Promise<void> {
+    bus.off('specialist_start', this.onSpecialistStart);
+    bus.off('specialist_done', this.onSpecialistDone);
     if (this.wss) {
       for (const client of this.clients.values()) {
         client.ws.terminate();

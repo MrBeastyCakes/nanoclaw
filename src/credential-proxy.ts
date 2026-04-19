@@ -20,6 +20,7 @@ import { request as httpRequest, RequestOptions } from 'http';
 
 import { readEnvFile } from './env.js';
 import { logger } from './logger.js';
+import { bus } from './events.js';
 
 export type AuthMode = 'api-key' | 'oauth';
 
@@ -272,6 +273,7 @@ function translateStream(
   res: ServerResponse,
   msgId: string,
   model: string,
+  onDone?: () => void,
 ): void {
   res.writeHead(200, {
     'content-type': 'text/event-stream',
@@ -323,6 +325,7 @@ function translateStream(
     });
     emit('message_stop', { type: 'message_stop' });
     res.end();
+    onDone?.();
   };
 
   let buf = '';
@@ -417,7 +420,7 @@ function translateStream(
     }
   });
 
-  oaiStream.on('error', () => { if (!res.writableEnded) res.end(); });
+  oaiStream.on('error', () => { if (!res.writableEnded) res.end(); onDone?.(); });
 }
 
 // ── Proxy server ──────────────────────────────────────────────────────────────
@@ -492,6 +495,14 @@ export function startCredentialProxy(
           return;
         }
 
+        const specialistModel = req.headers['x-nanoclaw-model'] as string | undefined;
+        if (specialistModel) {
+          bus.emit('specialist_start', { model: specialistModel });
+        }
+        const onSpecialistDone = specialistModel
+          ? () => bus.emit('specialist_done', { model: specialistModel })
+          : undefined;
+
         // ── Translate /v1/messages → /v1/chat/completions ──────────────────
         let anthropicBody: AnthropicRequest;
         try {
@@ -532,7 +543,7 @@ export function startCredentialProxy(
           } as RequestOptions,
           (upRes) => {
             if (isStreaming) {
-              translateStream(upRes, res, msgId, overrideModel);
+              translateStream(upRes, res, msgId, overrideModel, onSpecialistDone);
               return;
             }
 
@@ -543,6 +554,7 @@ export function startCredentialProxy(
               if (upRes.statusCode !== 200) {
                 res.writeHead(upRes.statusCode!, { 'content-type': 'application/json' });
                 res.end(respStr);
+                onSpecialistDone?.();
                 return;
               }
               try {
@@ -558,6 +570,7 @@ export function startCredentialProxy(
                 res.writeHead(502);
                 res.end('Bad Gateway: response translation failed');
               }
+              onSpecialistDone?.();
             });
           },
         );
