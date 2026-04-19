@@ -92,6 +92,8 @@ export interface Channel {
   disconnect(): Promise<void>;
   // Optional: typing indicator. Channels that support it implement it.
   setTyping?(jid: string, isTyping: boolean): Promise<void>;
+  // Optional: forward specialist (sub-agent) events to clients that support it.
+  sendSpecialistEvent?(jid: string, event: Record<string, unknown>): void;
   // Optional: sync group/chat names from the platform.
   syncGroups?(force: boolean): Promise<void>;
 }

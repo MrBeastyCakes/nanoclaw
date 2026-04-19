@@ -32,6 +32,8 @@ import { RegisteredGroup } from './types.js';
 // Sentinel markers for robust output parsing (must match agent-runner)
 const OUTPUT_START_MARKER = '---NANOCLAW_OUTPUT_START---';
 const OUTPUT_END_MARKER = '---NANOCLAW_OUTPUT_END---';
+const SPECIALIST_MARKER = '---NANOCLAW_SPECIALIST---';
+const SPECIALIST_END_MARKER = '---NANOCLAW_SPECIALIST_END---';
 
 export interface ContainerInput {
   prompt: string;
@@ -269,6 +271,7 @@ export async function runContainerAgent(
   input: ContainerInput,
   onProcess: (proc: ChildProcess, containerName: string) => void,
   onOutput?: (output: ContainerOutput) => Promise<void>,
+  onSpecialistEvent?: (chatJid: string, event: Record<string, unknown>) => void,
 ): Promise<ContainerOutput> {
   const startTime = Date.now();
 
@@ -344,35 +347,59 @@ export async function runContainerAgent(
         }
       }
 
-      // Stream-parse for output markers
-      if (onOutput) {
+      // Stream-parse for output and specialist event markers
+      if (onOutput || onSpecialistEvent) {
         parseBuffer += chunk;
-        let startIdx: number;
-        while ((startIdx = parseBuffer.indexOf(OUTPUT_START_MARKER)) !== -1) {
-          const endIdx = parseBuffer.indexOf(OUTPUT_END_MARKER, startIdx);
-          if (endIdx === -1) break; // Incomplete pair, wait for more data
 
-          const jsonStr = parseBuffer
-            .slice(startIdx + OUTPUT_START_MARKER.length, endIdx)
-            .trim();
-          parseBuffer = parseBuffer.slice(endIdx + OUTPUT_END_MARKER.length);
+        let keepParsing = true;
+        while (keepParsing) {
+          keepParsing = false;
 
-          try {
-            const parsed: ContainerOutput = JSON.parse(jsonStr);
-            if (parsed.newSessionId) {
-              newSessionId = parsed.newSessionId;
+          // Strip specialist event blocks from buffer first (they may appear before output markers)
+          let specIdx: number;
+          while ((specIdx = parseBuffer.indexOf(SPECIALIST_MARKER)) !== -1) {
+            const specEnd = parseBuffer.indexOf(SPECIALIST_END_MARKER, specIdx);
+            if (specEnd === -1) break;
+            const json = parseBuffer.slice(specIdx + SPECIALIST_MARKER.length, specEnd).trim();
+            parseBuffer = parseBuffer.slice(0, specIdx) + parseBuffer.slice(specEnd + SPECIALIST_END_MARKER.length);
+            try {
+              onSpecialistEvent?.(input.chatJid, JSON.parse(json) as Record<string, unknown>);
+            } catch {
+              logger.warn({ group: group.name }, 'Failed to parse specialist event');
             }
-            hadStreamingOutput = true;
-            // Activity detected — reset the hard timeout
-            resetTimeout();
-            // Call onOutput for all markers (including null results)
-            // so idle timers start even for "silent" query completions.
-            outputChain = outputChain.then(() => onOutput(parsed));
-          } catch (err) {
-            logger.warn(
-              { group: group.name, error: err },
-              'Failed to parse streamed output chunk',
-            );
+          }
+
+          // Parse the next output marker pair
+          if (onOutput) {
+            const startIdx = parseBuffer.indexOf(OUTPUT_START_MARKER);
+            if (startIdx !== -1) {
+              const endIdx = parseBuffer.indexOf(OUTPUT_END_MARKER, startIdx);
+              if (endIdx !== -1) {
+                const jsonStr = parseBuffer
+                  .slice(startIdx + OUTPUT_START_MARKER.length, endIdx)
+                  .trim();
+                parseBuffer = parseBuffer.slice(endIdx + OUTPUT_END_MARKER.length);
+
+                try {
+                  const parsed: ContainerOutput = JSON.parse(jsonStr);
+                  if (parsed.newSessionId) {
+                    newSessionId = parsed.newSessionId;
+                  }
+                  hadStreamingOutput = true;
+                  // Activity detected — reset the hard timeout
+                  resetTimeout();
+                  // Call onOutput for all markers (including null results)
+                  // so idle timers start even for "silent" query completions.
+                  outputChain = outputChain.then(() => onOutput(parsed));
+                } catch (err) {
+                  logger.warn(
+                    { group: group.name, error: err },
+                    'Failed to parse streamed output chunk',
+                  );
+                }
+                keepParsing = true;
+              }
+            }
           }
         }
       }

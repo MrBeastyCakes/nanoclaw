@@ -319,6 +319,7 @@ async function runAgent(
       (proc, containerName) =>
         queue.registerProcess(chatJid, proc, containerName, group.folder),
       wrappedOnOutput,
+      (jid, event) => findChannel(channels, jid)?.sendSpecialistEvent?.(jid, event),
     );
 
     if (output.newSessionId) {

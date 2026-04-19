@@ -442,9 +442,18 @@ async function runQuery(
       log(`Session initialized: ${newSessionId}`);
     }
 
+    if (message.type === 'system' && (message as { subtype?: string }).subtype === 'task_started') {
+      const ts = message as { task_id?: string; name?: string; summary?: string };
+      const name = (ts.name || ts.summary || '').slice(0, 100);
+      process.stdout.write(`---NANOCLAW_SPECIALIST---\n${JSON.stringify({ type: 'specialist_start', taskId: ts.task_id || '', name })}\n---NANOCLAW_SPECIALIST_END---\n`);
+    }
+
     if (message.type === 'system' && (message as { subtype?: string }).subtype === 'task_notification') {
       const tn = message as { task_id: string; status: string; summary: string };
       log(`Task notification: task=${tn.task_id} status=${tn.status} summary=${tn.summary}`);
+      const isDone = ['completed', 'failed', 'cancelled', 'error'].includes(tn.status);
+      const evType = isDone ? 'specialist_done' : 'specialist_start';
+      process.stdout.write(`---NANOCLAW_SPECIALIST---\n${JSON.stringify({ type: evType, taskId: tn.task_id, name: tn.summary || '', status: tn.status })}\n---NANOCLAW_SPECIALIST_END---\n`);
     }
 
     if (message.type === 'result') {

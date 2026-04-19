@@ -20,6 +20,7 @@ import { request as httpRequest, RequestOptions } from 'http';
 
 import { readEnvFile } from './env.js';
 import { logger } from './logger.js';
+import { bus } from './events.js';
 
 export type AuthMode = 'api-key' | 'oauth';
 
@@ -503,8 +504,15 @@ export function startCredentialProxy(
           return;
         }
 
+        const specialistModel = req.headers['x-nanoclaw-model'] as string | undefined;
+        const activeModel = specialistModel || overrideModel;
+
+        if (specialistModel) {
+          bus.emit('specialist_start', { model: specialistModel, group: 'active' });
+        }
+
         const isStreaming = !!anthropicBody.stream;
-        const openaiBody = translateRequest(anthropicBody, overrideModel);
+        const openaiBody = translateRequest(anthropicBody, activeModel);
         const openaiBodyStr = JSON.stringify(openaiBody);
         const upstreamPath = `${basePath}/chat/completions`;
         const msgId = `msg_${Date.now().toString(36)}`;
@@ -518,7 +526,7 @@ export function startCredentialProxy(
         };
 
         logger.debug(
-          { path: upstreamPath, model: overrideModel, streaming: isStreaming },
+          { path: upstreamPath, model: activeModel, streaming: isStreaming },
           'Translating /v1/messages → /v1/chat/completions',
         );
 
@@ -532,7 +540,7 @@ export function startCredentialProxy(
           } as RequestOptions,
           (upRes) => {
             if (isStreaming) {
-              translateStream(upRes, res, msgId, overrideModel);
+              translateStream(upRes, res, msgId, activeModel);
               return;
             }
 
@@ -548,6 +556,10 @@ export function startCredentialProxy(
               try {
                 const oaiResp: OpenAIResponse = JSON.parse(respStr);
                 const translated = JSON.stringify(translateResponse(oaiResp));
+                if (specialistModel) {
+                  const preview = (oaiResp.choices?.[0]?.message?.content ?? '').slice(0, 200);
+                  bus.emit('specialist_done', { model: specialistModel, group: 'active', preview });
+                }
                 res.writeHead(200, {
                   'content-type': 'application/json',
                   'content-length': Buffer.byteLength(translated),

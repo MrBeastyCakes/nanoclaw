@@ -9,6 +9,7 @@ import { resolveGroupFolderPath } from '../group-folder.js';
 import { logger } from '../logger.js';
 import type { Channel } from '../types.js';
 import { registerChannel, type ChannelOpts } from './registry.js';
+import { bus, type SpecialistStartEvent, type SpecialistDoneEvent } from '../events.js';
 
 interface ConnectedClient {
   ws: WebSocket;
@@ -149,6 +150,25 @@ export class LocalChannel implements Channel {
       });
     });
 
+    // Forward swarm bus events to all connected Flutter clients
+    bus.on('specialist_start', (data: SpecialistStartEvent) => {
+      const msg = JSON.stringify({ type: 'swarm_event', event: 'specialist_start', model: data.model });
+      for (const client of this.clients.values()) {
+        if (client.ws.readyState === WebSocket.OPEN) {
+          client.ws.send(msg);
+        }
+      }
+    });
+
+    bus.on('specialist_done', (data: SpecialistDoneEvent) => {
+      const msg = JSON.stringify({ type: 'swarm_event', event: 'specialist_done', model: data.model, preview: data.preview });
+      for (const client of this.clients.values()) {
+        if (client.ws.readyState === WebSocket.OPEN) {
+          client.ws.send(msg);
+        }
+      }
+    });
+
     return new Promise<void>((resolve, reject) => {
       this.wss!.on('listening', () => {
         logger.info('Local WebSocket server listening on port 3002');
@@ -173,6 +193,10 @@ export class LocalChannel implements Channel {
 
   async setTyping(jid: string, isTyping: boolean): Promise<void> {
     this.sendRaw(jid, { type: 'status', status: isTyping ? 'thinking' : 'idle' });
+  }
+
+  sendSpecialistEvent(jid: string, event: Record<string, unknown>): void {
+    this.sendRaw(jid, event);
   }
 
   isConnected(): boolean {
