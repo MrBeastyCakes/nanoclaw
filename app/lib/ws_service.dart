@@ -19,6 +19,40 @@ class ChatMessage {
   });
 }
 
+class SwarmSpecialist {
+  final String model;
+  final bool isActive;
+  final String preview;
+
+  const SwarmSpecialist({
+    required this.model,
+    required this.isActive,
+    this.preview = '',
+  });
+
+  SwarmSpecialist copyWith({String? model, bool? isActive, String? preview}) {
+    return SwarmSpecialist(
+      model: model ?? this.model,
+      isActive: isActive ?? this.isActive,
+      preview: preview ?? this.preview,
+    );
+  }
+}
+
+class SwarmTimelineEvent {
+  final String event;
+  final String model;
+  final String? preview;
+  final DateTime timestamp;
+
+  const SwarmTimelineEvent({
+    required this.event,
+    required this.model,
+    this.preview,
+    required this.timestamp,
+  });
+}
+
 class WsService extends ChangeNotifier {
   final SharedPreferences _prefs;
 
@@ -29,6 +63,13 @@ class WsService extends ChangeNotifier {
   final List<ChatMessage> messages = [];
   ConnectionStatus connectionStatus = ConnectionStatus.disconnected;
   bool isThinking = false;
+
+  // Swarm state
+  SwarmSpecialist? specialist1;
+  SwarmSpecialist? specialist2;
+  int _nextSpecialistSlot = 1;
+  final List<SwarmTimelineEvent> swarmTimeline = [];
+  List<String> availableModels = [];
 
   int _reconnectDelay = 1;
 
@@ -61,7 +102,6 @@ class WsService extends ChangeNotifier {
     try {
       _channel = WebSocketChannel.connect(Uri.parse('ws://$ip:3002'));
 
-      // Set up listener before awaiting ready so no messages are missed
       _subscription = _channel!.stream.listen(
         _onData,
         onError: _onError,
@@ -69,7 +109,6 @@ class WsService extends ChangeNotifier {
         cancelOnError: false,
       );
 
-      // Throws if the WebSocket handshake fails
       await _channel!.ready;
 
       _sendRaw({
@@ -123,7 +162,51 @@ class WsService extends ChangeNotifier {
           isThinking = thinking;
           notifyListeners();
         }
+
+      case 'swarm_event':
+        _handleSwarmEvent(msg);
+
+      case 'models':
+        final data = msg['data'] as List<dynamic>?;
+        if (data != null) {
+          availableModels = data.map((e) => e.toString()).toList();
+          notifyListeners();
+        }
     }
+  }
+
+  void _handleSwarmEvent(Map<String, dynamic> msg) {
+    final event = msg['event'] as String? ?? '';
+    final model = msg['model'] as String? ?? '';
+    final preview = msg['preview'] as String?;
+
+    swarmTimeline.add(SwarmTimelineEvent(
+      event: event,
+      model: model,
+      preview: preview,
+      timestamp: DateTime.now(),
+    ));
+
+    if (event == 'specialist_start') {
+      if (_nextSpecialistSlot == 1) {
+        specialist1 = SwarmSpecialist(model: model, isActive: true);
+        _nextSpecialistSlot = 2;
+      } else {
+        specialist2 = SwarmSpecialist(model: model, isActive: true);
+        _nextSpecialistSlot = 1;
+      }
+    } else if (event == 'specialist_done') {
+      if (specialist1?.model == model && specialist1?.isActive == true) {
+        specialist1 =
+            specialist1!.copyWith(isActive: false, preview: preview ?? '');
+      } else if (specialist2?.model == model &&
+          specialist2?.isActive == true) {
+        specialist2 =
+            specialist2!.copyWith(isActive: false, preview: preview ?? '');
+      }
+    }
+
+    notifyListeners();
   }
 
   void _onError(Object error) {
@@ -167,6 +250,10 @@ class WsService extends ChangeNotifier {
       isFromMe: true,
       timestamp: DateTime.now(),
     ));
+    // Reset specialist panels for the new task
+    specialist1 = null;
+    specialist2 = null;
+    _nextSpecialistSlot = 1;
     notifyListeners();
 
     _sendRaw({
@@ -174,6 +261,10 @@ class WsService extends ChangeNotifier {
       'text': text.trim(),
       'sender': userName,
     });
+  }
+
+  void requestModels() {
+    _sendRaw({'type': 'get_models'});
   }
 
   void disconnect({bool scheduleReconnect = false}) {
